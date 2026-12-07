@@ -30,63 +30,6 @@ def fast_gaussian_blur(img_f32, sigma, bordertype):
 
 #######################################################################################
 
-def radius_for_sigma(sigma):
-    """Радиус Stack blur, эквивалентный по дисперсии 2D-Гауссу с данным sigma."""
-    return max(1, int(round(-1.0 + np.sqrt(1.0 + 3.0 * sigma * sigma))))
-
-def _stack_blur_along_axis(arr, radius, axis=-1):
-    """1D Stack blur вдоль оси. arr: float ndarray любой размерности."""
-    arr = np.asarray(arr, dtype=np.float64)
-    if radius <= 0:
-        return arr.copy()
-
-    if axis != -1:
-        arr = np.moveaxis(arr, axis, -1)
-
-    r = radius
-    n = arr.shape[-1]
-    norm = float((r + 1) ** 2)
-
-    # BORDER_REFLECT_101 (без дублирования крайнего пикселя) — как у cv2.GaussianBlur
-    pad_width = [(0, 0)] * (arr.ndim - 1) + [(r, r)]
-    padded = np.pad(arr, pad_width, mode='reflect')
-
-    # Ядро (треугольное)
-    k = np.arange(-r, r + 1)
-    w = (r + 1 - np.abs(k)).astype(np.float64)
-
-    out = np.empty_like(arr)
-
-    # --- Инициализация: первое окно (центр в padded[r]) ---
-    sum_w = (padded[..., :2*r + 1] * w).sum(axis=-1)   # взвешенная сумма
-    Lsum  = padded[..., :r + 1].sum(axis=-1)            # левая половина + центр
-    Rsum  = padded[..., r + 1:2*r + 1].sum(axis=-1)     # правая половина
-    out[..., 0] = sum_w / norm
-
-    # --- Скользящее обновление ---
-    for c in range(n - 1):
-        leaving      = padded[..., c]
-        center_shift = padded[..., c + r + 1]
-        new_pixel    = padded[..., c + 2*r + 1]
-
-        sum_w = sum_w - Lsum + Rsum + new_pixel
-        Lsum  = Lsum - leaving + center_shift
-        Rsum  = Rsum - center_shift + new_pixel
-
-        out[..., c + 1] = sum_w / norm
-
-    if axis != -1:
-        out = np.moveaxis(out, -1, axis)
-    return out
-
-
-def stack_blur_2d(img, radius):
-    """2D Stack blur = 1D горизонтально, потом 1D вертикально."""
-    temp = _stack_blur_along_axis(img, radius, axis=-1)  # по строкам
-    return _stack_blur_along_axis(temp, radius, axis=0)  # по столбцам
-
-#######################################################################################
-
 if __name__ == "__main__":
 
     #f = np.load("D:/Work2/py/img/retinex/out.npy")
@@ -137,7 +80,7 @@ if __name__ == "__main__":
 
 ##################################
 
-    clahe   = cv2.createCLAHE(clipLimit=1.5, tileGridSize=((4,4)))
+    clahe  = cv2.createCLAHE(clipLimit=1.5, tileGridSize=((4,4)))
     clahed = clahe.apply((retinex * 65535).astype(np.uint16))
     #clahed2 = clahe.apply((retinex2 * 65535).astype(np.uint16))
 
