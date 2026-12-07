@@ -9,3 +9,5 @@ ret_hand.py
 retinex.exe
 retinex.npy
 small.npy
+retinex
+frame.npy
