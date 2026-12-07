@@ -321,7 +321,9 @@ void saveU16Binary(const std::string& filepath,
 int main()
 {
     const std::string filePathLoad = "D:/Work2/py/img/retinex/frame.bin";
+    const std::string filePathLoad = "/opt/hdd/img/py/retinex/rtx/frame.bin";
     const std::string filePathSave = "D:/Work2/py/img/retinex/out.bin";
+    const std::string filePathSave = "/opt/hdd/img/py/retinex/rtx/out.bin";
     std::vector<uint16_t> frame = loadU16Binary(filePathLoad);
 
     if (frame.size() != static_cast<size_t>(FWIDTH) * FHEIGHT)
