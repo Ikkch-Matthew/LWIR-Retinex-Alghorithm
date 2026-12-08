@@ -33,11 +33,12 @@ def fast_gaussian_blur(img_f32, sigma, bordertype):
 if __name__ == "__main__":
 
     #f = np.load("D:/Work2/py/img/retinex/out.npy")
-    f = np.load("D:/Work2/py/train/02.npy")
+    f = np.load("D:/Work2/py/train/07.npy")
 
     raw = f[0]
 
-    sigmas = [4, 50, 200]
+    sigmas = [4, 100, 200]
+    alphas = [2, 1, 1]
 
 ##################################
 
@@ -53,7 +54,7 @@ if __name__ == "__main__":
     retinex1 = float_img - blured1
     retinex2 = float_img - blured2
 
-    retinex   = (retinex0 + retinex1 + retinex2)/3
+    retinex   = (alphas[0]*retinex0 + alphas[1]*retinex1 + alphas[2]*retinex2)/3
 
     p_low, p_high = np.percentile(retinex, (0.1, 99.9))
     print(f"retinex: min = {np.min(retinex)}, max = {np.max(retinex)}")
@@ -88,17 +89,17 @@ if __name__ == "__main__":
 
     fig = plt.figure(figsize = (15,10))
 
-    ax1 = fig.add_subplot(2,2,1)
-    ax1.imshow(retinex0, cmap='gray')
-
-    ax1 = fig.add_subplot(2,2,2)
-    ax1.imshow(retinex1, cmap='gray')
-
-    ax1 = fig.add_subplot(2,2,3)
-    ax1.imshow(retinex2, cmap='gray')
-
-    ax1 = fig.add_subplot(2,2,4)
+    ax1 = fig.add_subplot(1,1,1)
     ax1.imshow(retinex, cmap='gray')
+
+    #ax1 = fig.add_subplot(1,2,2)
+    #ax1.imshow(clahed, cmap='gray')
+
+    #ax1 = fig.add_subplot(2,2,3)
+    #ax1.imshow(retinex2, cmap='gray')
+
+    #ax1 = fig.add_subplot(2,2,4)
+    #ax1.imshow(retinex, cmap='gray')
 
     fig.tight_layout()
     plt.show()
