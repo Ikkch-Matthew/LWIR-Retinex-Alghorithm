@@ -254,11 +254,16 @@ class RetinexTunerWindow(QMainWindow):
                 self.status_label.setText(f"Ошибка: неожиданная форма {data.shape}")
                 return
 
-            self.raw_img = np.ascontiguousarray(frame, dtype=np.float32)
-            self._display_array(self.raw_img, self.lbl_orig)
+            sigmas = [4, 100, 300]
+            alphas = [3, 1, 1]
+
+            raw_rtx  = compute_msr(frame.astype(np.float32), sigmas, alphas)
+            self.raw_img2 = np.ascontiguousarray(raw_rtx, dtype=np.float32)
+            self.raw_img  = np.ascontiguousarray(frame, dtype=np.float32)
+            self._display_array(self.raw_img2, self.lbl_orig)
             self.process_image()
             self.status_label.setText(
-                f"Файл: {path.split('/')[-1]} | Кадр: 2/{data.shape[0] if data.ndim == 3 else 1} | {self.raw_img.shape}"
+                f"Файл: {path.split('/')[-1]} | Кадр: 2/{data.shape[0] if data.ndim == 3 else 1} | {self.raw_img2.shape}"
             )
         except Exception as e:
             self.status_label.setText(f"Ошибка загрузки: {e}")
@@ -317,8 +322,8 @@ class RetinexTunerWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.raw_img is not None:
-            self._display_array(self.raw_img, self.lbl_orig)
+        if self.raw_img2 is not None:
+            self._display_array(self.raw_img2, self.lbl_orig)
             self.schedule_update()
 
 if __name__ == "__main__":
