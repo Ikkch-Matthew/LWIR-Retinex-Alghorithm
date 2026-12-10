@@ -4,6 +4,7 @@ import matplotlib
 matplotlib.use("TkAgg")
 import matplotlib.pyplot as plt
 import time
+from pypiqe import piqe
 
 #######################################################################################
 
@@ -41,10 +42,16 @@ def do_retinex(img, sigmas, alphas):
 
     retinex   = (alphas[0]*retinex0 + alphas[1]*retinex1 + alphas[2]*retinex2)/3
 
+
     p_low, p_high = np.percentile(retinex, (0.1, 99.9))
     clipped       = np.clip(retinex, p_low, p_high)
 
-    return (clipped - p_low) / (p_high - p_low + 1e-12)
+    res = ((clipped - p_low) / (p_high - p_low + 1e-12)*65535).astype(np.uint16)
+
+    print(f"min: {np.min(res)}")
+    print(f"max: {np.max(res)}")
+
+    return res
 
 #######################################################################################
 
@@ -90,17 +97,17 @@ def leaky_relu(img, mode='weak', threshold=0.1):
 
 if __name__ == "__main__":
 
-    #f = np.load("D:/Work2/py/img/retinex/out.npy")
-    f = np.load("D:/Work2/py/train/pcproblems.npy")
+    f = np.load("/opt/hdd/img/train/14.npy")
+    #f = np.load("D:/Work2/py/train/pcproblems.npy")
 
     raw = f[0]
 
-    sigmas0 = [4, 100, 300]
-    sigmas1 = [4, 100, 300]
-    sigmas2 = [4, 100, 300]
-    alphas0 = [1, 1, 1]
-    alphas1 = [2, 1, 1]
-    alphas2 = [4, 1, 1]
+    sigmas0 = [4, 100, 200]
+    sigmas1 = [4, 100, 200]
+    sigmas2 = [4, 100, 200]
+    alphas0 = [2, 1, 3]
+    alphas1 = [1, 1, 1]
+    alphas2 = [3, 3, 3]
 
 ##################################
 
@@ -109,12 +116,18 @@ if __name__ == "__main__":
     float_img = raw.astype(np.float32)
 
     retinex0   = do_retinex(raw, sigmas0, alphas0)
-    retinex1   = do_retinex(raw, sigmas0, alphas1)
-    retinex2   = do_retinex(raw, sigmas0, alphas2)
+    retinex1   = do_retinex(raw, sigmas1, alphas1)
+    retinex2   = do_retinex(raw, sigmas2, alphas2)
 
-    #relued0       = leaky_relu(retinex, 'weak')
-    #gamma         = gamma_correction(relued0, 0.7)
-    #sigmoided     = sigmoid(gamma)
+    score0, activity_mask0, artifact_mask0, noise_mask0 = piqe(retinex0)
+    score1, activity_mask1, artifact_mask1, noise_mask1 = piqe(retinex0)
+    score2, activity_mask2, artifact_mask2, noise_mask2 = piqe(retinex1)
+    #score3, activity_mask3, artifact_mask3, noise_mask3 = piqe(retinex2)
+
+    print(f"PIQUE score (Row):      {score0}")
+    print(f"PIQUE score (Retinex1): {score1}")
+    print(f"PIQUE score (Retinex2): {score2}")
+    #print(f"PIQUE score (Retinex3): {score3}")
 
     time_end = time.time()
     print(time_end-time_start)
@@ -123,12 +136,6 @@ if __name__ == "__main__":
 
     #clahe  = cv2.createCLAHE(clipLimit=1.1, tileGridSize=((2,2)))
     #clahed0 = clahe.apply((retinex * 65535).astype(np.uint16))
-    #clahe  = cv2.createCLAHE(clipLimit=1.1, tileGridSize=((4,4)))
-    #clahed1 = clahe.apply((retinex * 65535).astype(np.uint16))
-    #clahe  = cv2.createCLAHE(clipLimit=1.1, tileGridSize=((6,6)))
-    #clahed2 = clahe.apply((retinex * 65535).astype(np.uint16))
-    #clahe  = cv2.createCLAHE(clipLimit=1.1, tileGridSize=((8,8)))
-    #clahed3 = clahe.apply((retinex * 65535).astype(np.uint16))
 
 ########################################################
 
