@@ -62,7 +62,7 @@ def gamma_correction(img, coef, gamma):
 
 #######################################################################################
 
-def evaluate_uint16(img):
+def evaluate_uint16(img, mode='PIQE'):
     if img.dtype != np.uint16:
         raise ValueError(f"Expected {img.dtype}")
 
@@ -91,7 +91,8 @@ def evaluate_uint16(img):
     sigma_noise = np.sum(np.abs(cv2.filter2D(norm, -1, noise_kernel)))
     sigma_noise = sigma_noise * np.sqrt(0.5 * np.pi) / (6 * (w - 2) * (h - 2)) * 1e4
 
-    pique_score, activity_mask, artifact_mask, noise_mask = piqe(img)
+    pique_score = 5.0 #, activity_mask, artifact_mask, noise_mask = piqe(img)
+    if mode == 'PIQE': pique_score, activity_mask, artifact_mask, noise_mask = piqe(img)
 
     return {
         "sharpness_lap": round(float(laplacian_var), 3),
@@ -102,17 +103,14 @@ def evaluate_uint16(img):
         "pique_score" : round(float(1/pique_score), 3),
         "clipped_%": round(float(clipped_pixels), 2)
     }
+
 #######################################################################################
 
-if __name__ == "__main__":
-
-    f    = np.load("/opt/hdd/img/train/vm1765-r2-buildings.npy")
-    #f    = np.load("D:/Work2/py/train/harry_table.npy")
-    raw  = f[0]
+def top(raw, mode='PIQE'):
 
     SIGMA1_GRID = [2, 3, 4]
-    SIGMA2_GRID = [30, 70, 100]
-    SIGMA3_GRID = [200, 300]
+    SIGMA2_GRID = [35, 70, 100]
+    SIGMA3_GRID = [250]
     COEF1_GRID  = [1, 2, 3, 4]
     COEF2_GRID  = [0.5, 1, 3]
     COEF3_GRID  = [0.5, 1, 3]
@@ -139,7 +137,7 @@ if __name__ == "__main__":
         ]
 
         res_uint16 = retinex(raw, sigmas, alphas)
-        m          = evaluate_uint16(res_uint16)
+        m          = evaluate_uint16(res_uint16, mode)
 
 
         for k, v in m.items():
@@ -170,10 +168,16 @@ if __name__ == "__main__":
         c_min, c_max = valid[col].min(), valid[col].max()
         valid[f"{col}_norm"] = (valid[col] - c_min) / (c_max - c_min + 1e-9)
 
-    w_snr       = 0.35
-    w_entropy   = 0.25
+    w_snr       = 0.45
+    w_entropy   = 0.30
     w_contrast  = 0.25
-    w_pique     = 0.15
+    w_pique     = 0.0
+
+    if mode == 'PIQE':
+        w_snr       = 0.35
+        w_entropy   = 0.25
+        w_contrast  = 0.25
+        w_pique     = 0.15
 
     valid["custom_score"] = (
         w_snr * valid["snr_detail_norm"] +
@@ -206,32 +210,76 @@ if __name__ == "__main__":
         .drop_duplicates(subset=["s1", "s2", "s3", "c2_ratio", "c3_ratio"])
     )
 
-    top5_unique = unique_valid.head(5)
+    top1_unique = unique_valid.head(1)
 
-    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
-    axes = axes.ravel()
-
-    axes[0].imshow(raw, cmap="gray", vmin=raw.min(), vmax=raw.max())
-    axes[0].set_title(f"RAW (min={raw.min()}, max={raw.max()})", fontsize=12, fontweight="bold")
-    axes[0].axis("off")
-
-    for idx, (_, row) in enumerate(top5_unique.iterrows(), start=1):
+    for idx, (_, row) in enumerate(top1_unique.iterrows(), start=1):
         sigmas = [int(row["s1"]), int(row["s2"]), int(row["s3"])]
         coefs  = [row["c1"], row["c2"], row["c3"]]
 
-        res_u16 = retinex(raw, sigmas, coefs)
+    return sigmas, coefs
 
-        axes[idx].imshow(res_u16, cmap="gray", vmin=0, vmax=65535)
 
-        title = (
-            f"TOP-{idx} | Score: {row['custom_score']:.3f}\n"
-            f"s={sigmas}, c={[round(x, 1) for x in coefs]}\n"
-            f"SNR={row['snr_detail']:.2f} | Ent={row['entropy_16bit']:.2f} | RMS={row['contrast_rms']:.0f} | PIQUE={row['pique_score']:.2f}"
-        )
-        axes[idx].set_title(title, fontsize=10)
-        axes[idx].axis("off")
+#   fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+#   axes = axes.ravel()
+#
+#   axes[0].imshow(raw, cmap="gray", vmin=raw.min(), vmax=raw.max())
+#   axes[0].set_title(f"RAW (min={raw.min()}, max={raw.max()})", fontsize=12, fontweight="bold")
+#   axes[0].axis("off")
+#
+#   for idx, (_, row) in enumerate(top5_unique.iterrows(), start=1):
+#       sigmas = [int(row["s1"]), int(row["s2"]), int(row["s3"])]
+#       coefs  = [row["c1"], row["c2"], row["c3"]]
+#
+#       res_u16 = retinex(raw, sigmas, coefs)
+#
+#       axes[idx].imshow(res_u16, cmap="gray", vmin=0, vmax=65535)
+#
+#       title = (
+#           f"TOP-{idx} | Score: {row['custom_score']:.3f}\n"
+#           f"s={sigmas}, c={[round(x, 1) for x in coefs]}\n"
+#           f"SNR={row['snr_detail']:.2f} | Ent={row['entropy_16bit']:.2f} | RMS={row['contrast_rms']:.0f} | PIQUE={row['pique_score']:.2f}"
+#       )
+#       axes[idx].set_title(title, fontsize=10)
+#       axes[idx].axis("off")
+#
+#   plt.tight_layout()
+#   plt.show()
 
-    plt.tight_layout()
-    plt.show()
+#######################################################################################
 
+if __name__ == "__main__":
+
+    paths = ["07",                           #1
+             "11",                           #2
+             "13",                           #3
+             "14",                           #4
+             "15",                           #5
+             "16",                           #6
+             "pcproblems",                   #7
+             "batareya_window",              #8
+             "talking",                      #9
+             "harry_table",                  #10
+             "vm1765-r2-building_close",     #11
+             "vm1765-r2-building",           #12
+             "forest_and_sky",               #13
+             "batareya",                     #14
+             "vm1765-r2-building-side"]      #15
+
+    for path in paths:
+        f          = np.load(f"/opt/hdd/img/train/{path}.npy")
+        f          = f[1]
+        parameters = []
+
+        sigmas, alphas = top(f, 'NORMAL')
+        parameters = np.append(parameters, sigmas)
+        parameters = np.append(parameters, alphas)
+
+        sigmas, alphas = top(f, 'PIQE')
+        parameters = np.append(parameters, sigmas)
+        parameters = np.append(parameters, alphas)
+
+        parameters = np.append(parameters, [4, 100, 250])
+        parameters = np.append(parameters, [1, 1, 1])
+
+        np.save(f"/opt/hdd/img/retinex/rtx/param_{path}", parameters)
 
