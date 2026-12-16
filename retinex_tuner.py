@@ -59,6 +59,51 @@ def compute_msr(img_f32, sigmas, alphas):
 
     return retinex_sum / 3.0
 
+def evaluate_uint16(img):
+    if img.dtype != np.uint16:
+        raise ValueError(f"Expected {img.dtype}")
+
+    norm = img.astype(np.float64) / 65535.0
+
+    laplacian_var = cv2.Laplacian(norm, cv2.CV_64F).var() * 1e4
+
+    gx = cv2.Sobel(norm, cv2.CV_64F, 1, 0, ksize=3)
+    gy = cv2.Sobel(norm, cv2.CV_64F, 0, 1, ksize=3)
+    tenengrad = np.mean(gx**2 + gy**2) * 1e4
+
+    rms_contrast = np.std(img)
+
+    mean = np.mean(img)
+
+    counts = np.bincount(img.ravel(), minlength=65536)
+    probs = counts[counts > 0] / img.size
+    entropy = -np.sum(probs * np.log2(probs))
+
+    low_thresh = 300
+    high_thresh = 65235
+    clipped_pixels = np.mean((img <= low_thresh) | (img >= high_thresh)) * 100
+
+    h, w = norm.shape
+    noise_kernel = np.array([[1, -2, 1],
+                             [-2, 4, -2],
+                             [1, -2, 1]], dtype=np.float64)
+    sigma_noise = np.sum(np.abs(cv2.filter2D(norm, -1, noise_kernel)))
+    sigma_noise = sigma_noise * np.sqrt(0.5 * np.pi) / (6 * (w - 2) * (h - 2)) * 1e4
+
+    pique_score = 5.0 #, activity_mask, artifact_mask, noise_mask = piqe(img)
+    #if mode == 'PIQE': pique_score, activity_mask, artifact_mask, noise_mask = piqe(img)
+
+    return {
+        "sharpness_lap"   : round(float(laplacian_var), 3),
+        "detail_tenengrad": round(float(tenengrad), 3),
+        "contrast_rms"    : round(float(rms_contrast), 1),
+        "entropy_16bit"   : round(float(entropy), 3),
+        "noise_est"       : round(float(sigma_noise), 3),
+        #"pique_score"     : round(float(1/pique_score), 3),
+        "img_mean"        : round(float(mean/65536), 3),
+        "clipped_%"       : round(float(clipped_pixels), 2)
+    }
+
 # ==========================================
 # 2. ВИДЖЕТ УПРАВЛЕНИЯ ОДНИМ МАСШТАБОМ
 # ==========================================
@@ -164,23 +209,23 @@ class RetinexTunerWindow(QMainWindow):
         self.setWindowTitle("Retinex Parameter Tuner (PyQt5)")
         self.resize(1200, 750)
 
-        self.raw_img = None  # исходный float32 массив
+        self.raw_img  = None  # fix params img
+        self.raw_img2 = None  # adaptive params img
+        self.params   = None  # params of enhanced img
 
-        # Таймер для плавной перерисовки при движении ползунков (50 мс)
         self.update_timer = QTimer(self)
         self.update_timer.setSingleShot(True)
         self.update_timer.setInterval(50)
         self.update_timer.timeout.connect(self.process_image)
 
         self._init_ui()
-        self._generate_test_image()  # создаем тестовую картинку при старте
+        self._generate_test_image()
 
     def _init_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
         main_layout = QHBoxLayout(central)
 
-        # --- Левая панель: управление ---
         controls_layout = QVBoxLayout()
 
         btn_load = QPushButton("Открыть .npy файл")
@@ -188,7 +233,6 @@ class RetinexTunerWindow(QMainWindow):
         btn_load.clicked.connect(self.load_npy)
         controls_layout.addWidget(btn_load)
 
-        # Три блока управления для разных частот
         self.scale_controls = [
             ScaleControlWidget("Высокие частоты (Мелкие детали)", 0.5, 20.0, 4.0, 1.0),
             ScaleControlWidget("Средние частоты", 10.0, 150.0, 50.0, 1.0),
@@ -203,7 +247,6 @@ class RetinexTunerWindow(QMainWindow):
         controls_layout.addWidget(self.status_label)
         controls_layout.addStretch()
 
-        # --- Правая панель: предпросмотр ---
         images_layout = QHBoxLayout()
 
         self.lbl_orig = self._create_image_label("Оригинал")
@@ -223,7 +266,6 @@ class RetinexTunerWindow(QMainWindow):
         return lbl
 
     def _generate_test_image(self):
-        """Генерирует градиент с шумом/деталями, чтобы сразу можно было тестировать."""
         y, x = np.mgrid[0:512, 0:512].astype(np.float32)
         grad = (x + y) / 1024.0 * 200.0 + 10.0
         details = np.sin(x / 5.0) * np.cos(y / 5.0) * 15.0
@@ -232,8 +274,7 @@ class RetinexTunerWindow(QMainWindow):
         self.process_image()
 
     def load_npy(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Выберите NPY файл", "", "NumPy Files (*.npy)"
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "Выберите NPY файл", "", "NumPy Files (*.npy)")
         if not path:
             return
 
@@ -262,9 +303,6 @@ class RetinexTunerWindow(QMainWindow):
             self.raw_img  = np.ascontiguousarray(frame, dtype=np.float32)
             self._display_array(self.raw_img2, self.lbl_orig)
             self.process_image()
-            self.status_label.setText(
-                f"Файл: {path.split('/')[-1]} | Кадр: 2/{data.shape[0] if data.ndim == 3 else 1} | {self.raw_img2.shape}"
-            )
         except Exception as e:
             self.status_label.setText(f"Ошибка загрузки: {e}")
 
@@ -282,8 +320,13 @@ class RetinexTunerWindow(QMainWindow):
             sigmas.append(s)
 
             alphas.append(a)
-        res = compute_msr(self.raw_img, sigmas, alphas)
+        res         = compute_msr(self.raw_img, sigmas, alphas)
+        self.params = evaluate_uint16(res.astype(np.uint16))
         self._display_array(res, self.lbl_res)
+        self.status_label.setText(
+                f"\nImage parameters: sharpness = {self.params["sharpness_lap"]}, contrast = {self.params["contrast_rms"]}, entropy = {self.params["entropy_16bit"]}"
+                f"\n                  img_mean = {self.params["img_mean"]}, clipped = {self.params["clipped_%"]}, snr = {self.params["detail_tenengrad"]/(self.params["noise_est"]+1e-6)}"
+            )
 
     def _display_array(self, arr_f32, label_widget):
         """Нормализует float32 массив в uint8 и выводит в QLabel."""
@@ -297,18 +340,14 @@ class RetinexTunerWindow(QMainWindow):
         if vmax - vmin < 1e-6:
             norm = np.zeros_like(clean_arr, dtype=np.uint8)
         else:
-            norm = np.clip(
-                (clean_arr - vmin) / (vmax - vmin) * 255.0, 0, 255
-            ).astype(np.uint8)
+            norm = np.clip((clean_arr - vmin) / (vmax - vmin) * 255.0, 0, 255).astype(np.uint8)
 
         # Гарантируем непрерывный буфер в памяти
         norm = np.ascontiguousarray(norm)
         h, w = norm.shape
         bytes_per_line = norm.strides[0]
 
-        qimg = QImage(
-            norm.tobytes(), w, h, bytes_per_line, QImage.Format_Grayscale8
-        )
+        qimg = QImage(norm.tobytes(), w, h, bytes_per_line, QImage.Format_Grayscale8)
         pixmap = QPixmap.fromImage(qimg)
 
         if pixmap.isNull():
