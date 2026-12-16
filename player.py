@@ -1,7 +1,7 @@
 import sys
 import numpy as np
 from PyQt5.QtWidgets import (QApplication, QWidget, QLabel,
-                             QVBoxLayout, QPushButton)
+                             QVBoxLayout, QPushButton, QSizePolicy)
 from PyQt5.QtGui import QImage, QPixmap
 from PyQt5.QtCore import QTimer, Qt
 import cv2
@@ -14,13 +14,14 @@ def gaussian_kernel_1d(sigma, radius_factor=8.0):
     kernel = np.exp(-(x * x) / (2.0 * sigma * sigma))
     return kernel / kernel.sum()
 
+#-------------------------------------------------------------------------------
 def fast_gaussian_blur(img_f32, sigma, bordertype):
     h, w = img_f32.shape
 
-    if sigma > 30:
-        scale            = max(1, int(round(sigma / 8.0)))
+    if sigma > 16.0:
+        scale = max(2, int(sigma // 8))
         small_w, small_h = max(1, w // scale), max(1, h // scale)
-        small            = cv2.resize(img_f32, (small_w, small_h), interpolation=cv2.INTER_AREA)
+        small = cv2.resize(img_f32, (small_w, small_h), interpolation=cv2.INTER_AREA)
         k                = gaussian_kernel_1d(sigma / scale)
         blurred_small    = cv2.sepFilter2D(small, -1, k, k, borderType=bordertype)
         return cv2.resize(blurred_small, (w, h), interpolation=cv2.INTER_LINEAR)
@@ -28,6 +29,7 @@ def fast_gaussian_blur(img_f32, sigma, bordertype):
     k = gaussian_kernel_1d(sigma)
     return cv2.sepFilter2D(img_f32, -1, k, k, borderType=bordertype)
 
+#-------------------------------------------------------------------------------
 def do_retinex(img, sigmas, alphas):
     f = img.astype(np.float32)
 
@@ -55,10 +57,10 @@ def myclahe(f, clipLimit):
     f = f.astype(np.uint16)
     H, W = f.shape
 
-    out = np.empty((512,640))
-
     htile = H//2  
     wtile = W//2
+
+    out = np.empty((512, 640))
 
     t0 = f[:htile, :wtile]
     t1 = f[:htile, wtile:]
@@ -69,10 +71,6 @@ def myclahe(f, clipLimit):
     hist1 = np.bincount(t0.ravel(), minlength=65536)
     hist2 = np.bincount(t0.ravel(), minlength=65536)
     hist3 = np.bincount(t0.ravel(), minlength=65536)
-#   hist0, bin_edges0 = np.histogram(t0,bins=wbine,range=None,density=False,weights=None)
-#   hist1, bin_edges1 = np.histogram(t1,bins=wbine,range=None,density=False,weights=None)
-#   hist2, bin_edges2 = np.histogram(t2,bins=wbine,range=None,density=False,weights=None)
-#   hist3, bin_edges3 = np.histogram(t3,bins=wbine,range=None,density=False,weights=None)
 
     excess0       = np.maximum(hist0 - clipLimit, 0)
     excess1       = np.maximum(hist1 - clipLimit, 0)
@@ -121,78 +119,110 @@ def myclahe(f, clipLimit):
 
 ########################################################
 
-def process_frame(frame, mode="FULL"):
+def process_frame(frame, mode="FULL", sigmas=[4, 100, 300], alphas=[3, 1, 1]):
 
-    if mode == "CLAHE":
+    if mode == "Raw":
+        p_low, p_high = np.percentile(frame, (0.1, 99.9))
+        clipped       = np.clip(frame, p_low, p_high)
+        out = ((clipped - p_low) / (p_high - p_low + 1e-12)*65535).astype(np.uint16)
+    elif mode == "CLAHE":
         out = myclahe(frame, 1.2)
     elif mode == "Retinex":
-        out  = do_retinex(frame, [4, 100, 250], [2,1,1])
+        out  = do_retinex(frame, sigmas, alphas)
     else:
-        retinex  = do_retinex(frame, [4, 100, 250], [2,1,1])
+        retinex  = do_retinex(frame, sigmas, alphas)
         out = myclahe(retinex, 1.2)
 
     out = (out / 65535.0) * 255
     return out.astype(np.uint8)
 
 class FrameViewer(QWidget):
-    def __init__(self, frames: np.ndarray, fps: float = 25.0, mode="FULL"):
+    def __init__(self, frames, fps=25.0, mode="FULL", sigmas=[4,100,300], alphas=[3,1,1], interp=Qt.FastTransformation):
         super().__init__()
-        self.frames = frames
-        self.idx = 0
-        self.mode = mode
-        self._last_frame = None
+        self.frames       = frames
+        self.idx          = 0
+        self._last_frame  = None
+        self._last_pixmap = None
+        self._interp      = interp
+        self.mode         = mode         
+        self.sigmas       = sigmas
+        self.alphas       = alphas
 
         self.label = QLabel(self)
         self.label.setAlignment(Qt.AlignCenter)
-        self.label.setMinimumSize(320, 256)
+        self.label.setStyleSheet("background: black;")
+        self.label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         btn_stop = QPushButton("Off")
         btn_stop.clicked.connect(self.close)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.label, 1)
         layout.addWidget(btn_stop)
 
         self.setWindowTitle("NPY Viewer")
-        self.resize(660, 560)
+        self.resize(1280, 1024)    
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._next_frame)
         self.timer.start(max(1, int(round(1000.0 / fps))))
 
-        self._next_frame() 
+        self._next_frame()
 
     def _next_frame(self):
-        frame = self.frames[self.idx]
-        processed = process_frame(frame, self.mode)
-
+        processed = process_frame(self.frames[self.idx], self.mode, self.sigmas, self.alphas)
         if processed.dtype != np.uint8:
             processed = processed.astype(np.uint8)
         processed = np.ascontiguousarray(processed)
+        h, w      = processed.shape
 
-        h, w = processed.shape
-        self._last_frame = processed
+        self._last_frame  = processed
         qimg = QImage(processed.data, w, h, w, QImage.Format_Grayscale8)
-
-        self.label.setPixmap(QPixmap.fromImage(qimg))
+        self._last_pixmap = QPixmap.fromImage(qimg)
+        self._update_scaled()
 
         self.idx = (self.idx + 1) % len(self.frames)
 
+    def _update_scaled(self):
+        if self._last_pixmap is None:
+            return
+        target = self.label.size()
+        if target.width() <= 0 or target.height() <= 0:
+            return
+        self.label.setPixmap(self._last_pixmap.scaled(
+            target, Qt.KeepAspectRatio, self._interp))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_scaled()
+
 
 def main():
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+
+    mode   = None
+    sigmas = None
+
     if len(sys.argv) > 1:
         npy_path = f"D:/Work2/py/train/{sys.argv[1]}.npy"
+        if len(sys.argv) > 2:
+            mode = sys.argv[2]
+            if len(sys.argv) > 3:
+                sigmas = [int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])]
+                alphas = [float(sys.argv[6]), float(sys.argv[7]), float(sys.argv[8])]
     else:
         npy_path = f"D:/Work2/py/train/02.npy"
 
     frames = np.load(npy_path)
     print(f"Loaded: shape={frames.shape}, dtype={frames.dtype}")
-    assert frames.ndim == 3, "Expected (N, H, W)"
-    assert frames.dtype == np.uint16, "Expecter uint16"
+    assert frames.ndim      == 3,          "Expected (N, H, W)"
+    assert frames.dtype     == np.uint16,  "Expecter uint16"
     assert frames.shape[1:] == (512, 640), "Expecter 512x640"
 
-    app = QApplication(sys.argv)
-    viewer = FrameViewer(frames, fps=25.0, mode=sys.argv[2])
+    app    = QApplication(sys.argv)
+    viewer = FrameViewer(frames, fps=25.0, mode=mode, sigmas=sigmas, alphas=alphas)
     viewer.show()
     sys.exit(app.exec_())
 
